@@ -124,6 +124,13 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .take .ti small{display:block;font-size:10px;opacity:.65;font-variant-numeric:tabular-nums}
 .take button,.take a{height:34px;min-width:34px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);text-decoration:none;color:#fff;font-size:14px}
 .take button.tp{background:var(--accent);color:#06020d;border-color:transparent}
+.xf{flex-wrap:wrap}
+.autoFade{flex:1 0 100%;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.05);color:#fff;font-weight:900;font-size:10.5px;letter-spacing:.16em;touch-action:none}
+.autoFade.go{background:var(--accent);color:#06020d}
+.bpmFix{display:flex;align-items:center;justify-content:center;gap:8px;font-size:9px;letter-spacing:.14em;font-weight:800;opacity:.85;margin-top:-4px}
+.bpmFix[hidden]{display:none}
+.bpmFix span{opacity:.6}
+.bpmFix button{height:26px;min-width:44px;border-radius:10px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.07);color:#fff;font-weight:900;font-size:12px;touch-action:none}
 .decks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dtab{--tc:#00e5ff;position:relative;display:flex;align-items:center;gap:7px;height:42px;padding:0 10px;border-radius:12px;border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04);color:#fff;text-align:left;overflow:hidden;touch-action:none}
 .dtab i{font-style:normal;font-weight:900;font-size:15px;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--tc);color:var(--tc);flex:none}
@@ -225,6 +232,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     <button id="nextRec" aria-label="Next record">&#9654;</button>
   </section>
 
+  <div id="bpmFix" class="bpmFix" hidden><span>DETECTED TEMPO WRONG?</span><button id="bpmHalf">&frac12;</button><button id="bpmDbl">&times;2</button></div>
+
   <section class="lib">
     <div class="sec"><span>YOUR MUSIC</span><span id="libInfo" style="opacity:.6"></span></div>
     <button id="addMusic" class="addMusic">+ ADD MUSIC</button>
@@ -233,9 +242,10 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   </section>
 
   <section class="xf">
-    <button id="xfA" class="xfl">A<small>RECORD</small></button>
+    <button id="xfA" class="xfl">A<small>DECK</small></button>
     <div id="xfader" class="hfader" role="slider" aria-label="Crossfader"><div class="slot"></div><div class="cap"></div></div>
-    <button id="xfB" class="xfl">B<small>LOOPS</small></button>
+    <button id="xfB" class="xfl">B<small>+ LOOPS</small></button>
+    <button id="autoFade" class="autoFade">AUTO FADE &#9654;</button>
   </section>
 
   <section class="fx">
@@ -641,7 +651,7 @@ function curRoot() {
 function alignLoops() {
   const tr = TR(), now = ctx.currentTime, st = platter.state;
   if (!S.playing || Math.abs(st.speed) < 0.25) { loopStep = 0; loopNext = now + 0.06; return; }
-  const step16 = estPos() / ctx.sampleRate / (60 / tr.bpm / 4);
+  const step16 = (estPos() / ctx.sampleRate - (tr.off || 0)) / (60 / tr.bpm / 4);   // off = where the first beat of an uploaded track falls
   const idx = Math.floor(step16), frac = step16 - idx;
   loopStep = (idx + 1) % STEPS;
   loopNext = now + (1 - frac) * (60 / tr.bpm / 4) / Math.max(0.25, st.speed);
@@ -953,14 +963,14 @@ const pitchFader = Fader($('#pitch'), { vertical: true, value: 0.5, reset: 0.5, 
 } });
 function updatePitchUI() {
   $('#pitchTxt').textContent = (S.pitch >= 0 ? '+' : '') + S.pitch.toFixed(1) + '%';
-  $('#bpmTxt').textContent = TR().user ? '--' : Math.round(TR().bpm * rate());
+  $('#bpmTxt').textContent = TR().user && !TR().bpmKnown ? '--' : Math.round(TR().bpm * rate());
 }
 tapBtn($('#rangeBtn'), () => {
   S.range = S.range === 8 ? 16 : 8; $('#rangeBtn').innerHTML = '&plusmn;' + S.range;
   pitchFader.set(0.5 + S.pitch / (2 * S.range));
 });
 
-const xfader = Fader($('#xfader'), { vertical: false, value: 0.5, reset: 0.5, onChange: v => { S.xf = v; applyXF(); } });
+const xfader = Fader($('#xfader'), { vertical: false, value: 0.5, reset: 0.5, onChange: v => { S.xf = v; applyXF(); fadeLabel(); } });
 tapBtn($('#xfA'), () => xfader.set(0));
 tapBtn($('#xfB'), () => xfader.set(1));
 
@@ -970,10 +980,6 @@ document.querySelectorAll('#rpmSeg button').forEach(b => tapBtn(b, () => {
   document.querySelectorAll('#rpmSeg button').forEach(x => x.classList.toggle('on', x === b));
   updatePitchUI(); applyMotor(0.4);
 }));
-tapBtn($('#syncBtn'), () => {
-  const b = $('#syncBtn'); b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 160);
-  if (loopRunning) { alignLoops(); toast('LOOPS LOCKED TO RECORD'); } else toast('START A LOOP, THEN SYNC');
-});
 
 // FX
 const padHorn = holdPad($('#padHorn'), horn);
@@ -1019,8 +1025,9 @@ function renderRecName(d) {
   const tr = TR(d), el = $('#recName'); el.innerHTML = '';
   const b = document.createElement('b'); b.textContent = tr.name;
   const s = document.createElement('small');
-  s.textContent = tr.user ? 'YOUR TRACK · ' + fmt(tr.buf.len / ctx.sampleRate) : tr.sub + ' · ' + tr.bpm + ' BPM';
+  s.textContent = tr.user ? 'YOUR TRACK · ' + fmt(tr.buf.len / ctx.sampleRate) + (tr.bpmKnown ? ' · ' + (+tr.bpm.toFixed(1)) + ' BPM' : '') : tr.sub + ' · ' + tr.bpm + ' BPM';
   el.append(b, s);
+  if (d === D) $('#bpmFix').hidden = !tr.user;
 }
 function refreshDeckUI(d) {
   const tr = TR(d);
@@ -1141,7 +1148,11 @@ async function loadUserTrack(id, di) {
     const L = new Float32Array(buf.getChannelData(0)), R = buf.numberOfChannels > 1 ? new Float32Array(buf.getChannelData(1)) : L;
     let pk = 0; for (let i = 0; i < L.length; i++) { const a = Math.abs(L[i]), b = Math.abs(R[i]); if (a > pk) pk = a; if (b > pk) pk = b; }
     if (pk > 0 && pk !== 1) { const k = 0.89 / pk; for (let i = 0; i < L.length; i++) L[i] *= k; if (R !== L) for (let i = 0; i < R.length; i++) R[i] *= k; }
-    d.user = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: 120, swing: 0,
+    if (t.bpm === undefined) {                       // first time we see this file: find its tempo + where the beat falls
+      const r = detectBPM(L, R, ctx.sampleRate) || { bpm: 0, off: 0 };
+      t.bpm = r.bpm; t.off = r.off; saveSafe(idb.put(t));
+    }
+    d.user = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: t.bpm || 120, off: t.off || 0, bpmKnown: !!t.bpm, swing: 0,
       color: d.i ? '#ff5fd0' : '#ff9f1c', color2: d.i ? '#ffe0f6' : '#ffe8c2', roots: [45, 41, 48, 43], types: 'mMMM', buf: { L, R, len: L.length, peak: pk, rms: 0 } };
     d.track = USER_SLOT; d.uid = t.id; d.platter.setBuffer(L, R);
     refreshDeckUI(d); if (d === D && loopRunning) alignLoops();
@@ -1150,6 +1161,105 @@ async function loadUserTrack(id, di) {
   swapping = false;
 }
 idb.all().then(rows => { lib = rows || []; renderLib(); }).catch(err => console.warn('library unavailable', err));
+
+/* =====================================================================
+   TEMPO: BPM + beat position of an uploaded track
+   onset curve (bass-weighted energy rises) -> autocorrelation over 70-180 BPM,
+   gently pulled toward 120 to pick between a tempo and its double/half
+   ===================================================================== */
+function detectBPM(L, R, sr) {
+  const hop = 256, fr = sr / hop, n = L.length;
+  const len = Math.min(n, Math.floor(80 * sr)), start = n > len * 1.15 ? Math.floor(n * 0.08) : 0;
+  const frames = Math.floor(Math.min(len, n - start) / hop); if (frames < fr * 8) return null;
+  const a = 1 - Math.exp(-2 * Math.PI * 200 / sr); let lp = 0;
+  const lo = new Float32Array(frames), fu = new Float32Array(frames);
+  for (let f = 0, p = start; f < frames; f++) {
+    let el = 0, ef = 0;
+    for (let k = 0; k < hop; k++, p++) { const x = (L[p] + R[p]) * 0.5; lp += a * (x - lp); el += lp * lp; ef += x * x; }
+    lo[f] = Math.log(1 + 2000 * el / hop); fu[f] = Math.log(1 + 2000 * ef / hop);
+  }
+  const flux = new Float32Array(frames); let mean = 0;
+  for (let f = 1; f < frames; f++) { flux[f] = Math.max(0, lo[f] - lo[f - 1]) + 0.5 * Math.max(0, fu[f] - fu[f - 1]); mean += flux[f]; }
+  mean /= frames; for (let f = 0; f < frames; f++) flux[f] = Math.max(0, flux[f] - mean);
+  const minLag = Math.floor(fr * 60 / 180), maxLag = Math.ceil(fr * 60 / 70), top = Math.min(4 * maxLag + 2, frames - 2), ac = new Float32Array(top + 2);
+  for (let lag = minLag - 1; lag <= top; lag++) { let s = 0; for (let i = 0; i + lag < frames; i++) s += flux[i] * flux[i + lag]; ac[lag] = s / (frames - lag); }
+  const at = l => (l <= top ? ac[l] : 0);
+  let best = -1, bl = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    if (!(ac[lag] >= ac[lag - 1] && ac[lag] >= ac[lag + 1])) continue;
+    // a real beat repeats every bar too: reward lags whose multiples are also strong (rejects syncopated 3-step patterns)
+    const bpm = 60 * fr / lag, w = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 120) / 0.9, 2));
+    const sc = (ac[lag] + 0.7 * at(2 * lag) + 0.5 * at(3 * lag) + 0.4 * at(4 * lag)) * w;
+    if (sc > best) { best = sc; bl = lag; }
+  }
+  if (!bl || best <= 0) return null;
+  const y0 = ac[bl - 1], y1 = ac[bl], y2 = ac[bl + 1], den = y0 - 2 * y1 + y2;
+  const lagF = bl + (den ? clamp(0.5 * (y0 - y2) / den, -0.5, 0.5) : 0), bpm = 60 * fr / lagF;
+  // where in the beat do the onsets fall? fold the onset curve on the beat period
+  const B = 48, bins = new Float32Array(B);
+  for (let i = 0; i < frames; i++) { const ph = (i / lagF) % 1; bins[Math.min(B - 1, Math.floor(ph * B))] += flux[i]; }
+  let pk = 0; for (let b = 1; b < B; b++) if (bins[b] > bins[pk]) pk = b;
+  const beat = 60 / bpm, off = (((start / sr + (pk + 0.5) / B * lagF * hop / sr) % beat) + beat) % beat;
+  return { bpm: Math.round(bpm * 10) / 10, off };
+}
+
+function setTempo(tr, bpm) {                        // ½ / ×2 fix from the buttons
+  tr.bpm = bpm; tr.bpmKnown = true;
+  const rec = lib.find(x => x.id === tr.uid); if (rec) { rec.bpm = bpm; saveSafe(idb.put(rec)); }
+  DK.forEach(d => { if (TR(d) === tr) refreshDeckUI(d); }); if (loopRunning) alignLoops();
+  toast('TEMPO ' + (+bpm.toFixed(1)) + ' BPM');
+}
+tapBtn($('#bpmHalf'), () => { const t = TR(); if (t.user) setTempo(t, clamp(t.bpm / 2, 30, 300)); });
+tapBtn($('#bpmDbl'), () => { const t = TR(); if (t.user) setTempo(t, clamp(t.bpm * 2, 30, 300)); });
+
+/* ---- deck-to-deck SYNC ---- */
+const tempoKnown = tr => !tr.user || tr.bpmKnown;
+function syncDecks() {
+  const a = D, o = DK[1 - D.i], ta = TR(a), to = TR(o);
+  if (!tempoKnown(ta) || !tempoKnown(to)) { toast('NO TEMPO YET FOR ONE DECK'); return false; }
+  const target = to.bpm * o.rpm * (1 + o.pitch / 100), base = ta.bpm * a.rpm;
+  let p = null;
+  for (const c of [target, target * 2, target / 2]) { const q = (c / base - 1) * 100; if (p === null || Math.abs(q) < Math.abs(p)) p = q; }
+  if (Math.abs(p) > 16) { toast('TOO FAR APART TO SYNC'); return false; }
+  if (Math.abs(p) > a.range) { a.range = 16; $('#rangeBtn').innerHTML = '&plusmn;16'; }
+  pitchFader.set(0.5 + p / (2 * a.range));
+  toast('DECK ' + 'AB'[a.i] + ' SYNCED · ' + Math.round(ta.bpm * rate()) + ' BPM');
+  return true;
+}
+tapBtn($('#syncBtn'), () => {
+  const b = $('#syncBtn'); b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 160);
+  const ok = syncDecks();
+  if (loopRunning) { alignLoops(); if (!ok) toast('LOOPS LOCKED TO RECORD'); }
+});
+
+/* ---- auto crossfade ---- */
+function deckPlay(d, p) {
+  d.playing = p; if (p) d.armDown = true;
+  d.platter.send({ motor: p ? d.rpm * (1 + d.pitch / 100) : 0, motorTau: p ? 0.28 : 0.09 });
+  if (d === D) refreshDeckUI(d);
+}
+let fade = null;
+function fadeLabel() {
+  const b = $('#autoFade'); b.classList.toggle('go', !!fade);
+  b.innerHTML = fade ? 'FADING&hellip; TAP TO STOP' : (S.xf < 0.5 ? 'AUTO FADE A &#9654; B' : 'AUTO FADE B &#9654; A').replace('&#9654;', '▶');
+}
+function cancelFade() { if (fade) { cancelAnimationFrame(fade.raf); fade = null; fadeLabel(); } }
+function autoFade() {
+  if (fade) { cancelFade(); return; }
+  const from = xfader.get(), to = from < 0.5 ? 1 : from > 0.5 ? 0 : 1 - D.i,   // from dead centre, fade away from the deck on screen
+ t0 = performance.now(), dur = 4000;
+  if (!DK[to].playing) deckPlay(DK[to], true);
+  fade = {};
+  const step = () => {
+    const k = clamp((performance.now() - t0) / dur, 0, 1), e = k * k * (3 - 2 * k);
+    xfader.set(from + (to - from) * e);
+    if (k < 1) fade.raf = requestAnimationFrame(step); else { fade = null; fadeLabel(); }
+  };
+  fade.raf = requestAnimationFrame(step); fadeLabel();
+}
+tapBtn($('#autoFade'), autoFade);
+$('#xfader').addEventListener('pointerdown', cancelFade);
+fadeLabel();
 
 /* =====================================================================
    RECORDER
@@ -1322,7 +1432,7 @@ requestAnimationFrame(frame);
 new ResizeObserver(resizeCanvas).observe(cv);
 
 // handy for debugging / tests
-window.PocketDJ = { S, DK, TRACKS, setActive, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
+window.PocketDJ = { S, DK, TRACKS, setActive, detectBPM, syncDecks, autoFade, deckPlay, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
 })();
 </script>
 </body>
