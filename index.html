@@ -124,6 +124,13 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .take .ti small{display:block;font-size:10px;opacity:.65;font-variant-numeric:tabular-nums}
 .take button,.take a{height:34px;min-width:34px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);text-decoration:none;color:#fff;font-size:14px}
 .take button.tp{background:var(--accent);color:#06020d;border-color:transparent}
+.waves{display:flex;flex-direction:column;gap:6px}
+.wrow{display:grid;grid-template-columns:minmax(0,1fr) 42px 42px;grid-template-rows:minmax(0,1fr);gap:6px;height:48px;box-sizing:border-box;flex:none;padding:3px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.03)}
+.wrow.on{border-color:var(--accent)}
+.wrow canvas{width:100%;height:100%;min-width:0;min-height:0;display:block;border-radius:8px;background:#0a0613;touch-action:none;cursor:pointer}
+.wbtn{border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-weight:900;font-size:10px;letter-spacing:.06em;touch-action:none}
+.wbtn.cue{border-color:#ffd23f;color:#ffd23f}
+.wbtn:active{background:rgba(255,255,255,.22)}
 .xf{flex-wrap:wrap}
 .autoFade{flex:1 0 100%;height:32px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.05);color:#fff;font-weight:900;font-size:10.5px;letter-spacing:.16em;touch-action:none}
 .autoFade.go{background:var(--accent);color:#06020d}
@@ -183,7 +190,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   #app{max-width:900px;display:grid;grid-template-columns:minmax(0,46%) 1fr;column-gap:14px;align-items:start}
   .top{grid-column:1/-1}
   .deck{grid-column:1;grid-row:2/7;max-width:min(100%,62vh + 70px)}
-  .decks,.transport,.recordPick,.lib,.xf,.fx,.loops,.takes{grid-column:2}
+  .decks,.transport,.recordPick,.lib,.waves,.xf,.fx,.loops,.takes{grid-column:2}
   .pad{min-height:50px}
 }
 </style>
@@ -239,6 +246,12 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     <button id="addMusic" class="addMusic">+ ADD MUSIC</button>
     <input id="fileIn" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac" multiple hidden>
     <div id="libList"><p class="empty">Add MP3s from your device. They stay saved on this phone, nothing is uploaded.</p></div>
+  </section>
+
+  <section class="waves" aria-label="Waveforms">
+    <div class="sec"><span>WAVEFORMS</span><span style="opacity:.6">TAP TO JUMP &middot; SET / CUE</span></div>
+    <div class="wrow" id="wrow0"><canvas id="wv0" aria-label="Deck A waveform. Tap to jump."></canvas><button class="wbtn" id="set0">SET</button><button class="wbtn cue" id="cue0">CUE</button></div>
+    <div class="wrow" id="wrow1"><canvas id="wv1" aria-label="Deck B waveform. Tap to jump."></canvas><button class="wbtn" id="set1">SET</button><button class="wbtn cue" id="cue1">CUE</button></div>
   </section>
 
   <section class="xf">
@@ -1011,7 +1024,8 @@ async function setTrack(i) {
   try {
     const tr = i === USER_SLOT ? d.user : await ensureTrack(i);
     d.track = i; d.platter.setBuffer(tr.buf.L, tr.buf.R);
-    if (!tr.user && d.uid !== null) d.uid = null;
+    d.uid = tr.user ? tr.uid : null;
+    const rec = d.uid !== null && lib.find(x => x.id === d.uid); d.cue = rec && rec.cue != null ? rec.cue : null;   // each record keeps its own cue
     refreshDeckUI(d); if (d === D && loopRunning) alignLoops();
     setTimeout(() => { d.armDown = true; }, 350);
   } catch (err) { console.error(err); toast('COULD NOT PRESS RECORD'); d.armDown = true; }
@@ -1154,7 +1168,7 @@ async function loadUserTrack(id, di) {
     }
     d.user = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: t.bpm || 120, off: t.off || 0, bpmKnown: !!t.bpm, swing: 0,
       color: d.i ? '#ff5fd0' : '#ff9f1c', color2: d.i ? '#ffe0f6' : '#ffe8c2', roots: [45, 41, 48, 43], types: 'mMMM', buf: { L, R, len: L.length, peak: pk, rms: 0 } };
-    d.track = USER_SLOT; d.uid = t.id; d.platter.setBuffer(L, R);
+    d.track = USER_SLOT; d.uid = t.id; d.cue = t.cue != null ? t.cue : null; d.platter.setBuffer(L, R);
     refreshDeckUI(d); if (d === D && loopRunning) alignLoops();
     setTimeout(() => { d.armDown = true; }, 350);
   } catch (err) { console.error(err); toast(err.message === 'too long' ? 'TRACK TOO LONG (MAX 15 MIN)' : 'CAN\'T READ THAT FILE'); d.armDown = true; }
@@ -1262,6 +1276,71 @@ $('#xfader').addEventListener('pointerdown', cancelFade);
 fadeLabel();
 
 /* =====================================================================
+   WAVEFORM STRIPS + CUE POINTS (one strip per deck)
+   ===================================================================== */
+const WV = DK.map(d => ({ cv: $('#wv' + d.i), tr: null, W: 0, H: 0, dim: null, lit: null }));
+function peaksOf(tr) {
+  if (tr.peaks) return tr.peaks;
+  const N = 1200, { L, R, len } = tr.buf, pk = new Float32Array(N), per = len / N, step = Math.max(1, Math.floor(per / 400));
+  for (let b = 0; b < N; b++) {
+    let m = 0; const s = Math.floor(b * per), e = Math.min(len, Math.floor((b + 1) * per));
+    for (let i = s; i < e; i += step) { const v = Math.max(Math.abs(L[i]), Math.abs(R[i])); if (v > m) m = v; }
+    pk[b] = m;
+  }
+  return (tr.peaks = pk);
+}
+function buildWave(w, tr, W, H) {
+  const pk = peaksOf(tr), N = pk.length, mk = col => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = col;
+    const bw = Math.max(2, Math.round(2.2 * W / 300)), gap = Math.max(1, Math.round(bw / 2));
+    for (let x = 0; x < W; x += bw + gap) {
+      const a = Math.pow(pk[Math.min(N - 1, Math.floor(x / W * N))], 0.8), h = Math.max(2, a * H * 0.92);
+      g.fillRect(x, (H - h) / 2, bw, h);
+    }
+    return c;
+  };
+  w.dim = mk('rgba(255,255,255,.28)'); w.lit = mk(tr.color); w.tr = tr; w.W = W; w.H = H;
+}
+function drawWave(d) {
+  const w = WV[d.i], cv2 = w.cv, tr = TR(d); if (!tr || !tr.buf || !d.platter) return;
+  const r = cv2.getBoundingClientRect(); if (!r.width) return;
+  const k = Math.min(window.devicePixelRatio || 1, 2), W = Math.round(r.width * k), H = Math.round(r.height * k);
+  if (cv2.width !== W || cv2.height !== H) { cv2.width = W; cv2.height = H; }
+  if (w.tr !== tr || w.W !== W || w.H !== H) buildWave(w, tr, W, H);
+  const g = cv2.getContext('2d'), len = tr.buf.len, sr = ctx.sampleRate, frac = clamp(d.platter.state.pos / len, 0, 1), px = Math.round(frac * W);
+  g.clearRect(0, 0, W, H); g.drawImage(w.dim, 0, 0);
+  g.save(); g.beginPath(); g.rect(0, 0, px, H); g.clip(); g.drawImage(w.lit, 0, 0); g.restore();
+  if (d.cue != null) {                               // cue marker
+    const cx = Math.round(d.cue * sr / len * W);
+    g.fillStyle = '#ffd23f'; g.fillRect(cx - 1, 0, Math.max(2, k * 1.5), H);
+    g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx + 7 * k, 0); g.lineTo(cx, 7 * k); g.fill();
+  }
+  g.fillStyle = '#fff'; g.shadowColor = '#fff'; g.shadowBlur = 6 * k; g.fillRect(px - k, 0, 2 * k, H); g.shadowBlur = 0;   // playhead
+  g.font = '800 ' + Math.round(10 * k) + 'px system-ui,sans-serif'; g.textBaseline = 'top';
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.textAlign = 'left'; g.fillText('AB'[d.i], 5 * k, 3 * k);
+  g.textAlign = 'right'; g.fillText(fmt(d.platter.state.pos / sr) + ' / ' + fmt(len / sr), W - 5 * k, 3 * k);
+}
+function seekDeck(d, samples) {
+  const len = TR(d).buf.len, p = clamp(samples, 0, len - 2);
+  d.platter.send({ up: p, target: p });
+  try { d.platter.state.pos = p; } catch (_) {}      // (read-only on the compat engine, which reports live anyway)
+  d.armDown = true;
+}
+DK.forEach(d => {
+  const cv2 = WV[d.i].cv; let pid = null;
+  const jump = e => { const tr = TR(d); if (!S.ready || !tr || !tr.buf) return; const r = cv2.getBoundingClientRect(); seekDeck(d, clamp((e.clientX - r.left) / r.width, 0, 1) * tr.buf.len); };
+  cv2.addEventListener('pointerdown', e => { e.preventDefault(); pid = e.pointerId; try { cv2.setPointerCapture(pid); } catch (_) {} jump(e); buzz(6); });
+  cv2.addEventListener('pointermove', e => { if (e.pointerId === pid) jump(e); });
+  ['pointerup', 'pointercancel'].forEach(t => cv2.addEventListener(t, e => { if (e.pointerId === pid) pid = null; }));
+  tapBtn($('#set' + d.i), () => {
+    if (!TR(d).buf) return; d.cue = d.platter.state.pos / ctx.sampleRate;
+    const rec = d.uid !== null && lib.find(x => x.id === d.uid); if (rec) { rec.cue = d.cue; saveSafe(idb.put(rec)); }
+    toast('DECK ' + 'AB'[d.i] + ' CUE SET · ' + fmt(d.cue));
+  });
+  tapBtn($('#cue' + d.i), () => { if (TR(d).buf) seekDeck(d, (d.cue || 0) * ctx.sampleRate); });
+});
+
+/* =====================================================================
    RECORDER
    ===================================================================== */
 let mr = null, chunks = [], recT0 = 0, takeN = 0;
@@ -1354,6 +1433,7 @@ function frame(ts) {
     }
   }
   draw();
+  if (S.ready) { DK.forEach(drawWave); WV.forEach((w, i) => w.cv.parentNode.classList.toggle('on', D.i === i)); }
   requestAnimationFrame(frame);
 }
 
