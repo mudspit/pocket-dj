@@ -124,6 +124,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .take .ti small{display:block;font-size:10px;opacity:.65;font-variant-numeric:tabular-nums}
 .take button,.take a{height:34px;min-width:34px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);text-decoration:none;color:#fff;font-size:14px}
 .take button.tp{background:var(--accent);color:#06020d;border-color:transparent}
+.lib{display:flex;flex-direction:column;gap:6px}
+.addMusic{height:42px;border-radius:12px;border:1px dashed rgba(255,255,255,.4);background:rgba(255,255,255,.05);color:#fff;font-weight:900;letter-spacing:.12em;font-size:12px}
+#libList{display:flex;flex-direction:column;gap:6px;max-height:228px;overflow-y:auto}
+.take.on{border-color:var(--accent);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 45%,transparent)}
+.take .ti{min-width:0}.take .ti b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{margin:0;font-size:11px;opacity:.5;text-align:center;padding:10px;letter-spacing:.04em}
 .keys{margin:6px 0 0;font-size:9.5px;opacity:.4;text-align:center;letter-spacing:.06em;line-height:1.5}
 
@@ -201,6 +206,13 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     <button id="prevRec" aria-label="Previous record">&#9664;</button>
     <div id="recName"><b>NEON DRIVE</b><small>HOUSE &middot; 122 BPM</small></div>
     <button id="nextRec" aria-label="Next record">&#9654;</button>
+  </section>
+
+  <section class="lib">
+    <div class="sec"><span>YOUR MUSIC</span><span id="libInfo" style="opacity:.6"></span></div>
+    <button id="addMusic" class="addMusic">+ ADD MUSIC</button>
+    <input id="fileIn" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac" multiple hidden>
+    <div id="libList"><p class="empty">Add MP3s from your device. They stay saved on this phone, nothing is uploaded.</p></div>
   </section>
 
   <section class="xf">
@@ -833,7 +845,7 @@ function draw() {
   g2.fillStyle = '#10081c'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
   if (wm.complete && wm.naturalWidth) { const ww = Rl * 1.35, wh = ww * wm.naturalHeight / wm.naturalWidth; g2.drawImage(wm, -ww / 2, -Rl * 0.4 - wh / 2, ww, wh); }
   else { g2.font = '900 ' + (Rl * 0.27) + 'px system-ui,sans-serif'; g2.fillText('SCRATCHER', 0, -Rl * 0.42); }
-  g2.font = '800 ' + (Rl * 0.17) + 'px system-ui,sans-serif'; g2.fillStyle = 'rgba(255,255,255,.9)'; g2.fillText(tr.name, 0, Rl * 0.52);
+  g2.font = '800 ' + (Rl * 0.17) + 'px system-ui,sans-serif'; g2.fillStyle = 'rgba(255,255,255,.9)'; g2.fillText(tr.name, 0, Rl * 0.52, Rl * 1.5);
   g2.fillStyle = '#10081c'; g2.beginPath(); g2.moveTo(0, -Rl * 0.93); g2.lineTo(-Rl * 0.1, -Rl * 0.78); g2.lineTo(Rl * 0.1, -Rl * 0.78); g2.fill();
   g2.fillStyle = '#e9e9f5'; g2.beginPath(); g2.arc(0, 0, R * 0.03, 0, TAU); g2.fill();
   g2.restore();
@@ -910,7 +922,7 @@ const pitchFader = Fader($('#pitch'), { vertical: true, value: 0.5, reset: 0.5, 
 } });
 function updatePitchUI() {
   $('#pitchTxt').textContent = (S.pitch >= 0 ? '+' : '') + S.pitch.toFixed(1) + '%';
-  $('#bpmTxt').textContent = Math.round(TRACKS[S.track].bpm * rate());
+  $('#bpmTxt').textContent = TRACKS[S.track].user ? '--' : Math.round(TRACKS[S.track].bpm * rate());
 }
 tapBtn($('#rangeBtn'), () => {
   S.range = S.range === 8 ? 16 : 8; $('#rangeBtn').innerHTML = '&plusmn;' + S.range;
@@ -961,6 +973,7 @@ async function setTrack(i) {
   try {
     const tr = await ensureTrack(i);
     S.track = i; platter.setBuffer(tr.buf.L, tr.buf.R);
+    if (loadedUid !== null && !tr.user) { loadedUid = null; renderLib(); }
     document.documentElement.style.setProperty('--accent', tr.color);
     $('#recName').innerHTML = '<b>' + tr.name + '</b><small>' + tr.sub + ' &middot; ' + tr.bpm + ' BPM</small>';
     updatePitchUI(); if (loopRunning) alignLoops();
@@ -970,6 +983,109 @@ async function setTrack(i) {
 }
 tapBtn($('#prevRec'), () => setTrack(S.track - 1));
 tapBtn($('#nextRec'), () => setTrack(S.track + 1));
+
+/* =====================================================================
+   MUSIC LIBRARY — your own files, kept on this device (IndexedDB)
+   ===================================================================== */
+const USER_SLOT = 3, MAX_BYTES = 120 * 1048576, MAX_SECS = 15 * 60;
+const idb = {
+  p: null,
+  open() {
+    return this.p || (this.p = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('no indexedDB'));
+      const r = indexedDB.open('scratcher', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('tracks', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('tracks', mode); const rq = fn(t.objectStore('tracks'));
+      t.oncomplete = () => res(rq && rq.result); t.onerror = t.onabort = () => rej(t.error);
+    });
+  },
+  all() { return this.run('readonly', s => s.getAll()); },
+  put(o) { return this.run('readwrite', s => s.put(o)); },
+  del(id) { return this.run('readwrite', s => s.delete(id)); }
+};
+let lib = [], loadedUid = null, saveWarned = false;
+const saveSafe = p => p.catch(err => { console.warn(err); if (!saveWarned) { saveWarned = true; toast('CAN\'T SAVE HERE — THIS SESSION ONLY'); } });
+const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+
+function renderLib() {
+  const list = $('#libList'); list.innerHTML = '';
+  lib.sort((a, b) => a.order - b.order);
+  if (!lib.length) list.innerHTML = '<p class="empty">Add MP3s from your device. They stay saved on this phone, nothing is uploaded.</p>';
+  lib.forEach((t, i) => {
+    const row = document.createElement('div'); row.className = 'take' + (t.id === loadedUid ? ' on' : '');
+    const tp = document.createElement('button'); tp.className = 'tp'; tp.innerHTML = '&#9654;'; tp.setAttribute('aria-label', 'Load ' + t.name);
+    const ti = document.createElement('div'); ti.className = 'ti';
+    const b = document.createElement('b'); b.textContent = t.name;
+    const sm = document.createElement('small'); sm.textContent = (t.dur ? fmt(t.dur) + ' · ' : '') + fmtSize(t.size);
+    ti.append(b, sm);
+    const up = document.createElement('button'); up.innerHTML = '&#9650;'; up.setAttribute('aria-label', 'Move up'); up.disabled = i === 0;
+    const del = document.createElement('button'); del.innerHTML = '&#10005;'; del.setAttribute('aria-label', 'Remove');
+    tp.addEventListener('click', () => loadUserTrack(t.id));
+    ti.addEventListener('click', () => loadUserTrack(t.id));
+    up.addEventListener('click', () => { const p = lib[i - 1]; const o = p.order; p.order = t.order; t.order = o; saveSafe(Promise.all([idb.put(p), idb.put(t)])); renderLib(); });
+    del.addEventListener('click', () => { lib = lib.filter(x => x.id !== t.id); saveSafe(idb.del(t.id)); renderLib(); });
+    row.append(tp, ti, up, del); list.appendChild(row);
+  });
+  const total = lib.reduce((a, t) => a + t.size, 0);
+  $('#libInfo').textContent = lib.length ? lib.length + ' TRACK' + (lib.length > 1 ? 'S' : '') + ' · ' + fmtSize(total) : '';
+}
+
+function probeDuration(file) {
+  return new Promise(res => {
+    const url = URL.createObjectURL(file), a = new Audio(); let done = false;
+    const fin = d => { if (done) return; done = true; URL.revokeObjectURL(url); res(isFinite(d) ? d : 0); };
+    a.preload = 'metadata'; a.onloadedmetadata = () => fin(a.duration); a.onerror = () => fin(0); setTimeout(() => fin(0), 4000); a.src = url;
+  });
+}
+
+async function addFiles(files) {
+  let added = 0;
+  for (const f of files) {
+    const okType = /^audio\//.test(f.type) || /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name);
+    if (!okType) { toast('NOT AN AUDIO FILE: ' + f.name.slice(0, 18).toUpperCase()); continue; }
+    if (f.size > MAX_BYTES) { toast('FILE TOO BIG (MAX 120 MB)'); continue; }
+    const t = { id: Date.now() * 1000 + Math.floor(Math.random() * 1000), name: f.name.replace(/\.[^.]+$/, '').slice(0, 60), size: f.size,
+      dur: await probeDuration(f), order: lib.reduce((m, x) => Math.max(m, x.order), 0) + 1, blob: f };
+    lib.push(t); saveSafe(idb.put(t)); added++; renderLib();
+  }
+  if (added) {
+    toast(added + ' TRACK' + (added > 1 ? 'S' : '') + ' ADDED');
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (_) {}
+  }
+}
+tapBtn($('#addMusic'), () => $('#fileIn').click());
+$('#fileIn').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); });
+
+async function loadUserTrack(id) {
+  const t = lib.find(x => x.id === id); if (!t) return;
+  if (!S.ready) { toast('ENTER THE CLUB FIRST'); return; }
+  if (swapping) return; swapping = true; S.armDown = false; toast('LOADING ' + t.name.slice(0, 20).toUpperCase() + '…');
+  try {
+    const ab = await t.blob.arrayBuffer();
+    const buf = await ctx.decodeAudioData(ab);
+    if (buf.duration > MAX_SECS) throw new Error('too long');
+    const L = new Float32Array(buf.getChannelData(0)), R = buf.numberOfChannels > 1 ? new Float32Array(buf.getChannelData(1)) : L;
+    let pk = 0; for (let i = 0; i < L.length; i++) { const a = Math.abs(L[i]), b = Math.abs(R[i]); if (a > pk) pk = a; if (b > pk) pk = b; }
+    if (pk > 0 && pk !== 1) { const k = 0.89 / pk; for (let i = 0; i < L.length; i++) L[i] *= k; if (R !== L) for (let i = 0; i < R.length; i++) R[i] *= k; }
+    TRACKS[USER_SLOT] = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: 120, swing: 0,
+      color: '#ff9f1c', color2: '#ffe8c2', roots: [45, 41, 48, 43], types: 'mMMM', buf: { L, R, len: L.length, peak: pk, rms: 0 } };
+    S.track = USER_SLOT; platter.setBuffer(L, R);
+    document.documentElement.style.setProperty('--accent', '#ff9f1c');
+    $('#recName').innerHTML = '';
+    const nb = document.createElement('b'); nb.textContent = TRACKS[USER_SLOT].name; const ns = document.createElement('small'); ns.textContent = 'YOUR TRACK · ' + fmt(buf.duration);
+    $('#recName').append(nb, ns);
+    loadedUid = t.id; renderLib(); updatePitchUI(); if (loopRunning) alignLoops();
+    setTimeout(() => { S.armDown = true; }, 350);
+  } catch (err) { console.error(err); toast(err.message === 'too long' ? 'TRACK TOO LONG (MAX 15 MIN)' : 'CAN\'T READ THAT FILE'); S.armDown = true; }
+  swapping = false;
+}
+idb.all().then(rows => { lib = rows || []; renderLib(); }).catch(err => console.warn('library unavailable', err));
 
 /* =====================================================================
    RECORDER
@@ -1131,7 +1247,7 @@ requestAnimationFrame(frame);
 new ResizeObserver(resizeCanvas).observe(cv);
 
 // handy for debugging / tests
-window.PocketDJ = { S, TRACKS, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
+window.PocketDJ = { S, TRACKS, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
 })();
 </script>
 </body>
