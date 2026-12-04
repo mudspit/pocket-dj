@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Pocket DJ</title>
+<title>Scratcher</title>
 <style>
 :root{
   --bg:#06020d; --cyan:#00e5ff; --pink:#ff2bd6; --lime:#b6ff3b; --amber:#ffb020; --red:#ff3355; --violet:#8b5cff;
@@ -152,6 +152,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .djCard img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .djCard.sel{opacity:1;border-color:var(--pink);box-shadow:0 0 18px rgba(255,43,214,.75);transform:scale(1.04)}
 .djName{margin:10px 0 14px;font-weight:900;font-size:15px;letter-spacing:.2em;color:var(--pink);text-shadow:0 0 12px var(--pink);min-height:20px}
+.wordmark{display:block;height:30px;width:auto;flex:none;filter:drop-shadow(0 0 8px rgba(139,92,255,.7));animation:flicker 6s infinite}
 .avatar{width:34px;height:34px;padding:0;border-radius:50%;overflow:hidden;border:2px solid var(--accent);background:#120a24;flex:none;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 60%,transparent)}
 .avatar img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 14%}
 @media (orientation:landscape) and (max-height:520px){
@@ -170,7 +171,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 <main id="app">
   <header class="top">
     <button id="djAvatar" class="avatar" aria-label="Change DJ"><img id="djAvatarImg" alt="" src="img/dj1.webp"></button>
-    <div class="logo">POCKET DJ</div>
+    <img class="wordmark" src="img/wordmark.webp" alt="Scratcher" width="60" height="30">
     <div class="hype"><i id="hypeFill"></i><b id="hypeTxt">WARMING UP</b></div>
     <button id="recBtn" class="rec" aria-label="Record your set"><i></i><span id="recTxt">REC</span></button>
   </header>
@@ -807,6 +808,7 @@ function armAngle(rn) {
 }
 function lerp(a, b, t) { return a + (b - a) * t; }
 
+const wm = new Image(); wm.src = 'img/wordmark.webp';
 function draw() {
   const W = cv.width; if (!W || !grooves) return;
   const c = W / 2, R = W * 0.485, tr = TRACKS[S.track], pulse = S.pulse;
@@ -829,7 +831,8 @@ function draw() {
   g2.fillStyle = 'rgba(0,0,0,.26)'; g2.beginPath(); g2.arc(0, 0, Rl, 0, Math.PI); g2.fill();
   g2.strokeStyle = 'rgba(0,0,0,.45)'; g2.lineWidth = Math.max(1, W * 0.004); g2.beginPath(); g2.arc(0, 0, Rl * 0.96, 0, TAU); g2.stroke();
   g2.fillStyle = '#10081c'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
-  g2.font = '900 ' + (Rl * 0.27) + 'px system-ui,sans-serif'; g2.fillText('POCKET DJ', 0, -Rl * 0.42);
+  if (wm.complete && wm.naturalWidth) { const ww = Rl * 1.35, wh = ww * wm.naturalHeight / wm.naturalWidth; g2.drawImage(wm, -ww / 2, -Rl * 0.4 - wh / 2, ww, wh); }
+  else { g2.font = '900 ' + (Rl * 0.27) + 'px system-ui,sans-serif'; g2.fillText('SCRATCHER', 0, -Rl * 0.42); }
   g2.font = '800 ' + (Rl * 0.17) + 'px system-ui,sans-serif'; g2.fillStyle = 'rgba(255,255,255,.9)'; g2.fillText(tr.name, 0, Rl * 0.52);
   g2.fillStyle = '#10081c'; g2.beginPath(); g2.moveTo(0, -Rl * 0.93); g2.lineTo(-Rl * 0.1, -Rl * 0.78); g2.lineTo(Rl * 0.1, -Rl * 0.78); g2.fill();
   g2.fillStyle = '#e9e9f5'; g2.beginPath(); g2.arc(0, 0, R * 0.03, 0, TAU); g2.fill();
@@ -993,7 +996,7 @@ tapBtn($('#recBtn'), () => S.rec ? stopRec() : startRec());
 
 function addTake(blob, dur) {
   const n = ++takeN, url = URL.createObjectURL(blob);
-  const ext = /mp4/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm', name = 'pocket-dj-set-' + n + '.' + ext;
+  const ext = /mp4/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm', name = 'scratcher-set-' + n + '.' + ext;
   const list = $('#takeList'); const empty = list.querySelector('.empty'); if (empty) empty.remove();
   const row = document.createElement('div'); row.className = 'take';
   row.innerHTML = '<button class="tp" aria-label="Play">&#9654;</button><div class="ti"><b>SET ' + n + '</b><small>' + fmt(dur) + ' &middot; ' + (blob.size > 1048576 ? (blob.size / 1048576).toFixed(1) + ' MB' : Math.round(blob.size / 1024) + ' KB') + '</small></div>' +
@@ -1005,7 +1008,7 @@ function addTake(blob, dur) {
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     const sh = document.createElement('button'); sh.innerHTML = '&#8599;'; sh.setAttribute('aria-label', 'Share');
-    sh.addEventListener('click', () => navigator.share({ files: [file], title: 'My Pocket DJ set' }).catch(() => {})); row.appendChild(sh);
+    sh.addEventListener('click', () => navigator.share({ files: [file], title: 'My Scratcher set' }).catch(() => {})); row.appendChild(sh);
   }
   const del = document.createElement('button'); del.innerHTML = '&#10005;'; del.setAttribute('aria-label', 'Delete');
   del.addEventListener('click', () => { audio.pause(); URL.revokeObjectURL(url); row.remove(); if (!list.children.length) list.innerHTML = '<p class="empty">Hit REC, play your set, then save it here.</p>'; });
