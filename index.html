@@ -124,6 +124,18 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .take .ti small{display:block;font-size:10px;opacity:.65;font-variant-numeric:tabular-nums}
 .take button,.take a{height:34px;min-width:34px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);text-decoration:none;color:#fff;font-size:14px}
 .take button.tp{background:var(--accent);color:#06020d;border-color:transparent}
+.decks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dtab{--tc:#00e5ff;position:relative;display:flex;align-items:center;gap:7px;height:42px;padding:0 10px;border-radius:12px;border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.04);color:#fff;text-align:left;overflow:hidden;touch-action:none}
+.dtab i{font-style:normal;font-weight:900;font-size:15px;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--tc);color:var(--tc);flex:none}
+.dtab .dn{flex:1;min-width:0;font-weight:800;font-size:10.5px;letter-spacing:.1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtab .dp{font-style:normal;font-size:10px;opacity:.35}
+.dtab.playing .dp{opacity:1;color:var(--tc)}
+.dtab .pg{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--tc);box-shadow:0 0 8px var(--tc)}
+.dtab.on{border-color:var(--tc);background:color-mix(in srgb,var(--tc) 16%,#0b0615);box-shadow:0 0 14px color-mix(in srgb,var(--tc) 40%,transparent)}
+.take button.dl{font-weight:900;font-size:12px;min-width:30px;padding:0}
+.take button.dlA{border-color:#00e5ff;color:#00e5ff}.take button.dlB{border-color:#ff5fd0;color:#ff5fd0}
+.take button.dl.here{background:currentColor}.take button.dl.here{color:#06020d}
+.take button.dlA.here{background:#00e5ff}.take button.dlB.here{background:#ff5fd0}
 .lib{display:flex;flex-direction:column;gap:6px}
 .addMusic{height:42px;border-radius:12px;border:1px dashed rgba(255,255,255,.4);background:rgba(255,255,255,.05);color:#fff;font-weight:900;letter-spacing:.12em;font-size:12px}
 #libList{display:flex;flex-direction:column;gap:6px;max-height:228px;overflow-y:auto}
@@ -163,8 +175,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (orientation:landscape) and (max-height:520px){
   #app{max-width:900px;display:grid;grid-template-columns:minmax(0,46%) 1fr;column-gap:14px;align-items:start}
   .top{grid-column:1/-1}
-  .deck{grid-column:1;grid-row:2/6;max-width:min(100%,62vh + 70px)}
-  .transport,.recordPick,.xf,.fx,.loops,.takes{grid-column:2}
+  .deck{grid-column:1;grid-row:2/7;max-width:min(100%,62vh + 70px)}
+  .decks,.transport,.recordPick,.lib,.xf,.fx,.loops,.takes{grid-column:2}
   .pad{min-height:50px}
 }
 </style>
@@ -180,6 +192,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     <div class="hype"><i id="hypeFill"></i><b id="hypeTxt">WARMING UP</b></div>
     <button id="recBtn" class="rec" aria-label="Record your set"><i></i><span id="recTxt">REC</span></button>
   </header>
+
+  <section class="decks" aria-label="Decks">
+    <button id="dtab0" class="dtab on" aria-label="Deck A"><i>A</i><span class="dn">NEON DRIVE</span><em class="dp">&#9654;</em><u class="pg"></u></button>
+    <button id="dtab1" class="dtab" aria-label="Deck B"><i>B</i><span class="dn">BOOM BAP</span><em class="dp">&#9654;</em><u class="pg"></u></button>
+  </section>
 
   <section class="deck">
     <div class="platterWrap">
@@ -497,13 +514,23 @@ async function renderTrack(tr, sr, only) {
    STATE
    ===================================================================== */
 const S = {
-  ready: false, playing: false, rpm: 1, pitch: 0, range: 8, xf: 0.5, track: 0,
+  ready: false, xf: 0.5,
   loops: { kick: false, clap: false, hats: false, bass: false },
-  touching: false, visA: 0, pulse: 0, hype: 0, fx: 0, fy: 0, armT: 0, armDown: false, rec: false
+  pulse: 0, hype: 0, rec: false
 };
+/* Two decks. The turntable on screen, the transport, pitch and record picker all act on the
+   ACTIVE deck; S.playing / S.pitch / S.track ... forward to it, so one set of controls drives either. */
+const USER_SLOT = 3;                       // track index meaning "an uploaded file" (held per deck in deck.user)
+const mkDeck = (i, track) => ({ i, platter: null, hp: null, playing: false, rpm: 1, pitch: 0, range: 8, track, user: null, uid: null,
+  visA: 0, armT: 0, armDown: false, touching: false, fx: 0, fy: 0 });
+const DK = [mkDeck(0, 0), mkDeck(1, 1)];
+let D = DK[0];
+['playing', 'rpm', 'pitch', 'range', 'track', 'visA', 'armT', 'armDown', 'touching', 'fx', 'fy'].forEach(k =>
+  Object.defineProperty(S, k, { get: () => D[k], set: v => { D[k] = v; }, enumerable: true }));
+const TR = d => { d = d || D; return d.track === USER_SLOT ? d.user : TRACKS[d.track]; };
 const rate = () => S.rpm * (1 + S.pitch / 100);
 
-let ctx, comp, master, analyser, recDest, xfA, xfB, fxBus, deckHP, scratchGain, platter, recMime = '';
+let ctx, comp, master, analyser, recDest, xfA, xfB, fxBus, scratchGain, platter, recMime = '';
 
 /* =====================================================================
    AUDIO ENGINE
@@ -519,7 +546,8 @@ function buildGraph() {
   try { recDest = ctx.createMediaStreamDestination(); master.connect(recDest); } catch (_) { recDest = null; }
 
   xfA = ctx.createGain(); xfB = ctx.createGain(); xfA.connect(comp); xfB.connect(comp);
-  deckHP = bp(ctx, 'highpass', 28, 0.7); deckHP.connect(xfA);          // rumble filter, also kills DC when the record is held
+  DK[0].hp = bp(ctx, 'highpass', 28, 0.7); DK[0].hp.connect(xfA);      // rumble filter, also kills DC when the record is held
+  DK[1].hp = bp(ctx, 'highpass', 28, 0.7); DK[1].hp.connect(xfB);
   scratchGain = ctx.createGain(); scratchGain.gain.value = 0; scratchGain.connect(xfA);
   const ns = ctx.createBufferSource(); ns.buffer = noiseBuf(ctx); ns.loop = true;
   const nf = bp(ctx, 'bandpass', 2600, 0.7); ns.connect(nf); nf.connect(scratchGain); ns.start();
@@ -531,6 +559,7 @@ function buildGraph() {
   applyXF();
 }
 
+let platterModule = false;
 async function makePlatter() {
   const src = document.getElementById('platterCore').textContent;
   if (ctx.audioWorklet && window.isSecureContext && !/[?&]compat/.test(location.search)) {
@@ -544,8 +573,10 @@ registerProcessor('platter', class extends AudioWorkletProcessor {
     if (this.c >= 735) { this.c = 0; this.port.postMessage({ pos: this.core.up, speed: this.core.speed, t: currentTime }); }
     return true; }
 });`;
-      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-      await ctx.audioWorklet.addModule(url);
+      if (!platterModule) {   // the processor may only be registered once; deck B reuses it
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        await ctx.audioWorklet.addModule(url); platterModule = true;
+      }
       const node = new AudioWorkletNode(ctx, 'platter', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       const st = { pos: 0, speed: 0, t: 0 };
       node.port.onmessage = e => Object.assign(st, e.data);
@@ -594,7 +625,7 @@ function setPlaying(p) {
    ===================================================================== */
 let loopTimer = null, loopStep = 0, loopNext = 0, loopRunning = false;
 const ledQ = []; let curLed = -1, beatFlash = 0;
-const stepDur = () => 60 / (TRACKS[S.track].bpm * rate()) / 4;
+const stepDur = () => 60 / (TR().bpm * rate()) / 4;
 
 function estPos() {                    // where is the needle (in samples) right now?
   const st = platter.state;
@@ -602,13 +633,13 @@ function estPos() {                    // where is the needle (in samples) right
   return st.pos + st.speed * el * ctx.sampleRate;
 }
 function curRoot() {
-  const tr = TRACKS[S.track];
+  const tr = TR();
   if (!tr.buf) return tr.roots[0];
   const step = Math.floor(estPos() / ctx.sampleRate / (60 / tr.bpm / 4));
   return tr.roots[(((step >> 4) % BARS) + BARS) % BARS];
 }
 function alignLoops() {
-  const tr = TRACKS[S.track], now = ctx.currentTime, st = platter.state;
+  const tr = TR(), now = ctx.currentTime, st = platter.state;
   if (!S.playing || Math.abs(st.speed) < 0.25) { loopStep = 0; loopNext = now + 0.06; return; }
   const step16 = estPos() / ctx.sampleRate / (60 / tr.bpm / 4);
   const idx = Math.floor(step16), frac = step16 - idx;
@@ -616,7 +647,7 @@ function alignLoops() {
   loopNext = now + (1 - frac) * (60 / tr.bpm / 4) / Math.max(0.25, st.speed);
 }
 function loopHit(s, t) {
-  const tr = TRACKS[S.track], st = s & 15, root = tr.roots[(s >> 4) % BARS], sd = stepDur(), L = S.loops;
+  const tr = TR(), st = s & 15, root = tr.roots[(s >> 4) % BARS], sd = stepDur(), L = S.loops;
   if (L.kick && st % 4 === 0) kick(ctx, xfB, t, 0.85);
   if (L.clap && (st === 4 || st === 12)) clap(ctx, xfB, t, 0.8);
   if (L.hats) { hat(ctx, xfB, t, false, st % 4 === 0 ? 0.4 : st % 2 === 0 ? 0.28 : 0.14); if (st % 4 === 2) hat(ctx, xfB, t, true, 0.3); }
@@ -722,7 +753,7 @@ function wobbleStart() {
   const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
   const o2 = ctx.createOscillator(); o2.type = 'square'; o2.frequency.value = f * 0.5; o2.detune.value = 8;
   const lp = bp(ctx, 'lowpass', 520, 9);
-  const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = TRACKS[S.track].bpm * rate() / 60 * 2;
+  const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = TR().bpm * rate() / 60 * 2;
   const lg = ctx.createGain(); lg.gain.value = 430; lfo.connect(lg); lg.connect(lp.frequency);
   const s = sat(ctx, 1.8), g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
   const m = ctx.createGain(); m.gain.value = 0.5;
@@ -738,7 +769,7 @@ function popClick() {
   if (!S.ready || Math.abs(platter.state.speed) < 0.15) return;
   const t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = noiseBuf(ctx);
   const g = ctx.createGain(); g.gain.value = 0.015 + Math.random() * 0.05;
-  s.connect(g); g.connect(xfA); s.start(t, Math.random() * 0.8); s.stop(t + 0.0015 + Math.random() * 0.004);
+  s.connect(g); g.connect(D.i ? xfB : xfA); s.start(t, Math.random() * 0.8); s.stop(t + 0.0015 + Math.random() * 0.004);
 }
 (function crackleLoop() { popClick(); setTimeout(crackleLoop, 70 + Math.random() * 330); })();
 
@@ -823,7 +854,7 @@ function lerp(a, b, t) { return a + (b - a) * t; }
 const wm = new Image(); wm.src = 'img/wordmark.webp';
 function draw() {
   const W = cv.width; if (!W || !grooves) return;
-  const c = W / 2, R = W * 0.485, tr = TRACKS[S.track], pulse = S.pulse;
+  const c = W / 2, R = W * 0.485, tr = TR(), pulse = S.pulse;
   g2.clearRect(0, 0, W, W);
   // neon rim
   g2.save(); g2.shadowColor = tr.color; g2.shadowBlur = W * (0.03 + 0.07 * pulse); g2.strokeStyle = tr.color; g2.globalAlpha = 0.8 + 0.2 * pulse;
@@ -862,7 +893,7 @@ function draw() {
     g2.beginPath(); g2.arc(S.fx, S.fy, W * 0.045, 0, TAU); g2.fill(); g2.stroke(); g2.restore();
   }
   // tonearm
-  const prog = S.ready && TRACKS[S.track].buf ? platter.state.pos / TRACKS[S.track].buf.len : 0;
+  const prog = S.ready && TR().buf ? platter.state.pos / TR().buf.len : 0;
   const phi = lerp(1.47, lerp(armAngle(0.4), armAngle(0.2), clamp(prog, 0, 1)), S.armT * S.armT * (3 - 2 * S.armT));
   const px = ARM.px * W, py = ARM.py * W, nx = px + Math.cos(phi) * ARM.L * W, ny = py + Math.sin(phi) * ARM.L * W;
   g2.save(); g2.lineCap = 'round';
@@ -922,7 +953,7 @@ const pitchFader = Fader($('#pitch'), { vertical: true, value: 0.5, reset: 0.5, 
 } });
 function updatePitchUI() {
   $('#pitchTxt').textContent = (S.pitch >= 0 ? '+' : '') + S.pitch.toFixed(1) + '%';
-  $('#bpmTxt').textContent = TRACKS[S.track].user ? '--' : Math.round(TRACKS[S.track].bpm * rate());
+  $('#bpmTxt').textContent = TR().user ? '--' : Math.round(TR().bpm * rate());
 }
 tapBtn($('#rangeBtn'), () => {
   S.range = S.range === 8 ? 16 : 8; $('#rangeBtn').innerHTML = '&plusmn;' + S.range;
@@ -968,26 +999,59 @@ const padWob = holdPad($('#padWob'), wobbleStart, wobbleStop);
 let swapping = false;
 async function setTrack(i) {
   if (swapping || !S.ready) return; swapping = true;
-  i = (i + TRACKS.length) % TRACKS.length;
-  toast('PRESSING VINYL…'); S.armDown = false;
+  const d = D, n = 3 + (d.user ? 1 : 0);          // built-in records, plus this deck's uploaded track if it has one
+  i = (i + n) % n;
+  toast('PRESSING VINYL…'); d.armDown = false;
   try {
-    const tr = await ensureTrack(i);
-    S.track = i; platter.setBuffer(tr.buf.L, tr.buf.R);
-    if (loadedUid !== null && !tr.user) { loadedUid = null; renderLib(); }
-    document.documentElement.style.setProperty('--accent', tr.color);
-    $('#recName').innerHTML = '<b>' + tr.name + '</b><small>' + tr.sub + ' &middot; ' + tr.bpm + ' BPM</small>';
-    updatePitchUI(); if (loopRunning) alignLoops();
-    setTimeout(() => { S.armDown = true; }, 350);
-  } catch (err) { console.error(err); toast('COULD NOT PRESS RECORD'); }
+    const tr = i === USER_SLOT ? d.user : await ensureTrack(i);
+    d.track = i; d.platter.setBuffer(tr.buf.L, tr.buf.R);
+    if (!tr.user && d.uid !== null) d.uid = null;
+    refreshDeckUI(d); if (d === D && loopRunning) alignLoops();
+    setTimeout(() => { d.armDown = true; }, 350);
+  } catch (err) { console.error(err); toast('COULD NOT PRESS RECORD'); d.armDown = true; }
   swapping = false;
 }
 tapBtn($('#prevRec'), () => setTrack(S.track - 1));
 tapBtn($('#nextRec'), () => setTrack(S.track + 1));
 
+/* ---- deck switching + per-deck UI ---- */
+function renderRecName(d) {
+  const tr = TR(d), el = $('#recName'); el.innerHTML = '';
+  const b = document.createElement('b'); b.textContent = tr.name;
+  const s = document.createElement('small');
+  s.textContent = tr.user ? 'YOUR TRACK · ' + fmt(tr.buf.len / ctx.sampleRate) : tr.sub + ' · ' + tr.bpm + ' BPM';
+  el.append(b, s);
+}
+function refreshDeckUI(d) {
+  const tr = TR(d);
+  $('#dtab' + d.i + ' .dn').textContent = tr.name;
+  $('#dtab' + d.i).style.setProperty('--tc', tr.color);
+  if (typeof renderLib === 'function') renderLib();
+  if (d !== D) return;
+  document.documentElement.style.setProperty('--accent', tr.color);
+  renderRecName(d);
+  const b = $('#playBtn'); b.classList.toggle('playing', d.playing);
+  $('#playIco').innerHTML = d.playing ? '&#10074;&#10074;' : '&#9654;'; $('#playTxt').textContent = d.playing ? 'PAUSE' : 'PLAY';
+  document.querySelectorAll('#rpmSeg button').forEach(x => x.classList.toggle('on', parseFloat(x.dataset.rpm) === d.rpm));
+  $('#rangeBtn').innerHTML = '&plusmn;' + d.range;
+  pitchFader.set(0.5 + d.pitch / (2 * d.range), false);
+  updatePitchUI();
+}
+function setActive(i) {
+  if (D === DK[i] || !S.ready) return;
+  if (typeof endTouch === 'function' && tId !== null) endTouch();
+  D = DK[i]; platter = D.platter;
+  try { scratchGain.disconnect(); scratchGain.connect(i ? xfB : xfA); } catch (_) {}
+  document.querySelectorAll('.dtab').forEach((el, k) => el.classList.toggle('on', k === i));
+  $('.deck').classList.toggle('isB', !!i);
+  refreshDeckUI(D); if (loopRunning) alignLoops(); buzz(8);
+}
+DK.forEach(d => tapBtn($('#dtab' + d.i), () => setActive(d.i)));
+
 /* =====================================================================
    MUSIC LIBRARY — your own files, kept on this device (IndexedDB)
    ===================================================================== */
-const USER_SLOT = 3, MAX_BYTES = 120 * 1048576, MAX_SECS = 15 * 60;
+const MAX_BYTES = 120 * 1048576, MAX_SECS = 15 * 60;
 const idb = {
   p: null,
   open() {
@@ -1009,7 +1073,7 @@ const idb = {
   put(o) { return this.run('readwrite', s => s.put(o)); },
   del(id) { return this.run('readwrite', s => s.delete(id)); }
 };
-let lib = [], loadedUid = null, saveWarned = false;
+let lib = [], saveWarned = false;
 const saveSafe = p => p.catch(err => { console.warn(err); if (!saveWarned) { saveWarned = true; toast('CAN\'T SAVE HERE — THIS SESSION ONLY'); } });
 const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
 
@@ -1018,19 +1082,22 @@ function renderLib() {
   lib.sort((a, b) => a.order - b.order);
   if (!lib.length) list.innerHTML = '<p class="empty">Add MP3s from your device. They stay saved on this phone, nothing is uploaded.</p>';
   lib.forEach((t, i) => {
-    const row = document.createElement('div'); row.className = 'take' + (t.id === loadedUid ? ' on' : '');
-    const tp = document.createElement('button'); tp.className = 'tp'; tp.innerHTML = '&#9654;'; tp.setAttribute('aria-label', 'Load ' + t.name);
+    const row = document.createElement('div'); row.className = 'take' + (DK.some(d => d.uid === t.id) ? ' on' : '');
+    const mk = (d, cls) => {
+      const bt = document.createElement('button'); bt.className = 'dl dl' + 'AB'[d.i] + (d.uid === t.id ? ' here' : '');
+      bt.textContent = 'AB'[d.i]; bt.setAttribute('aria-label', 'Load ' + t.name + ' on deck ' + 'AB'[d.i]);
+      bt.addEventListener('click', () => loadUserTrack(t.id, d.i)); return bt;
+    };
     const ti = document.createElement('div'); ti.className = 'ti';
     const b = document.createElement('b'); b.textContent = t.name;
-    const sm = document.createElement('small'); sm.textContent = (t.dur ? fmt(t.dur) + ' · ' : '') + fmtSize(t.size);
+    const sm = document.createElement('small'); sm.textContent = (t.dur ? fmt(t.dur) + ' · ' : '') + fmtSize(t.size) + DK.filter(d => d.uid === t.id).map(d => ' · ON ' + 'AB'[d.i]).join('');
     ti.append(b, sm);
     const up = document.createElement('button'); up.innerHTML = '&#9650;'; up.setAttribute('aria-label', 'Move up'); up.disabled = i === 0;
     const del = document.createElement('button'); del.innerHTML = '&#10005;'; del.setAttribute('aria-label', 'Remove');
-    tp.addEventListener('click', () => loadUserTrack(t.id));
-    ti.addEventListener('click', () => loadUserTrack(t.id));
+    const tp = [mk(DK[0]), mk(DK[1])];
     up.addEventListener('click', () => { const p = lib[i - 1]; const o = p.order; p.order = t.order; t.order = o; saveSafe(Promise.all([idb.put(p), idb.put(t)])); renderLib(); });
     del.addEventListener('click', () => { lib = lib.filter(x => x.id !== t.id); saveSafe(idb.del(t.id)); renderLib(); });
-    row.append(tp, ti, up, del); list.appendChild(row);
+    row.append(...tp, ti, up, del); list.appendChild(row);
   });
   const total = lib.reduce((a, t) => a + t.size, 0);
   $('#libInfo').textContent = lib.length ? lib.length + ' TRACK' + (lib.length > 1 ? 'S' : '') + ' · ' + fmtSize(total) : '';
@@ -1062,10 +1129,11 @@ async function addFiles(files) {
 tapBtn($('#addMusic'), () => $('#fileIn').click());
 $('#fileIn').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addFiles(fs); });
 
-async function loadUserTrack(id) {
+async function loadUserTrack(id, di) {
   const t = lib.find(x => x.id === id); if (!t) return;
   if (!S.ready) { toast('ENTER THE CLUB FIRST'); return; }
-  if (swapping) return; swapping = true; S.armDown = false; toast('LOADING ' + t.name.slice(0, 20).toUpperCase() + '…');
+  const d = DK[di == null ? D.i : di];
+  if (swapping) return; swapping = true; d.armDown = false; toast('LOADING ' + t.name.slice(0, 20).toUpperCase() + ' ON DECK ' + 'AB'[d.i] + '…');
   try {
     const ab = await t.blob.arrayBuffer();
     const buf = await ctx.decodeAudioData(ab);
@@ -1073,16 +1141,12 @@ async function loadUserTrack(id) {
     const L = new Float32Array(buf.getChannelData(0)), R = buf.numberOfChannels > 1 ? new Float32Array(buf.getChannelData(1)) : L;
     let pk = 0; for (let i = 0; i < L.length; i++) { const a = Math.abs(L[i]), b = Math.abs(R[i]); if (a > pk) pk = a; if (b > pk) pk = b; }
     if (pk > 0 && pk !== 1) { const k = 0.89 / pk; for (let i = 0; i < L.length; i++) L[i] *= k; if (R !== L) for (let i = 0; i < R.length; i++) R[i] *= k; }
-    TRACKS[USER_SLOT] = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: 120, swing: 0,
-      color: '#ff9f1c', color2: '#ffe8c2', roots: [45, 41, 48, 43], types: 'mMMM', buf: { L, R, len: L.length, peak: pk, rms: 0 } };
-    S.track = USER_SLOT; platter.setBuffer(L, R);
-    document.documentElement.style.setProperty('--accent', '#ff9f1c');
-    $('#recName').innerHTML = '';
-    const nb = document.createElement('b'); nb.textContent = TRACKS[USER_SLOT].name; const ns = document.createElement('small'); ns.textContent = 'YOUR TRACK · ' + fmt(buf.duration);
-    $('#recName').append(nb, ns);
-    loadedUid = t.id; renderLib(); updatePitchUI(); if (loopRunning) alignLoops();
-    setTimeout(() => { S.armDown = true; }, 350);
-  } catch (err) { console.error(err); toast(err.message === 'too long' ? 'TRACK TOO LONG (MAX 15 MIN)' : 'CAN\'T READ THAT FILE'); S.armDown = true; }
+    d.user = { id: 'user', user: true, uid: t.id, name: t.name.toUpperCase(), sub: 'YOUR TRACK', bpm: 120, swing: 0,
+      color: d.i ? '#ff5fd0' : '#ff9f1c', color2: d.i ? '#ffe0f6' : '#ffe8c2', roots: [45, 41, 48, 43], types: 'mMMM', buf: { L, R, len: L.length, peak: pk, rms: 0 } };
+    d.track = USER_SLOT; d.uid = t.id; d.platter.setBuffer(L, R);
+    refreshDeckUI(d); if (d === D && loopRunning) alignLoops();
+    setTimeout(() => { d.armDown = true; }, 350);
+  } catch (err) { console.error(err); toast(err.message === 'too long' ? 'TRACK TOO LONG (MAX 15 MIN)' : 'CAN\'T READ THAT FILE'); d.armDown = true; }
   swapping = false;
 }
 idb.all().then(rows => { lib = rows || []; renderLib(); }).catch(err => console.warn('library unavailable', err));
@@ -1140,9 +1204,12 @@ function frame(ts) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016); lastTs = ts;
   if (S.ready) {
     const st = platter.state;
-    if (!S.touching) S.visA += st.speed * (TAU / REV) * dt;
-    S.visA %= TAU * 100;
-    S.armT += ((S.armDown ? 1 : 0) - S.armT) * Math.min(1, dt * 3);
+    DK.forEach(d => {                      // both turntables keep spinning on screen state, active or not
+      if (!d.platter) return;
+      if (!d.touching) d.visA += d.platter.state.speed * (TAU / REV) * dt;
+      d.visA %= TAU * 100;
+      d.armT += ((d.armDown ? 1 : 0) - d.armT) * Math.min(1, dt * 3);
+    });
     // beat pulse
     if (!fbuf) fbuf = new Uint8Array(analyser.frequencyBinCount);
     analyser.getByteFrequencyData(fbuf);
@@ -1165,6 +1232,11 @@ function frame(ts) {
     hudT += dt;
     if (hudT > 0.08) {
       hudT = 0;
+      DK.forEach(d => {
+        const tab = $('#dtab' + d.i), tr = TR(d), len = tr && tr.buf ? tr.buf.len : 0;
+        tab.classList.toggle('playing', d.playing);
+        tab.querySelector('.pg').style.width = len && d.platter ? (clamp(d.platter.state.pos / len, 0, 1) * 100).toFixed(1) + '%' : '0%';
+      });
       const h = $('#hud'); h.textContent = '×' + st.speed.toFixed(2); h.classList.toggle('hot', sp > 1.6);
       const hv = S.hype; $('#hypeFill').style.width = (hv * 100).toFixed(0) + '%';
       $('#hypeTxt').textContent = hypeNames[Math.min(4, Math.floor(hv * 5))];
@@ -1228,13 +1300,16 @@ $('#enterBtn').addEventListener('click', async () => {
   const b = $('#enterBtn'); b.disabled = true; b.textContent = 'WARMING UP THE DECKS…';
   try {
     unlockIOS(); buildGraph(); await ctx.resume();
-    platter = await makePlatter(); platter.node.connect(deckHP);
+    for (const d of DK) { d.platter = await makePlatter(); d.platter.node.connect(d.hp); }
+    platter = D.platter;
     S.ready = true; document.documentElement.style.setProperty('--accent', TRACKS[0].color);
     recMime = pickMime(); if (!recDest || !recMime) $('#recBtn').style.opacity = '.45';
     updatePitchUI(); resizeCanvas(); $('#enter').classList.add('gone');
     // open the club right away; the first record presses in the background
     const hint = $('#hint'); hint.textContent = 'PRESSING VINYL…';
-    ensureTrack(0).then(tr => { platter.setBuffer(tr.buf.L, tr.buf.R); hint.textContent = 'DRAG THE RECORD TO SCRATCH'; if (S.playing) S.armDown = true; toast(platter.mode === 'worklet' ? 'DECKS READY' : 'DECKS READY (COMPAT MODE)'); })
+    refreshDeckUI(DK[1]); refreshDeckUI(DK[0]);
+    ensureTrack(0).then(tr => { DK[0].platter.setBuffer(tr.buf.L, tr.buf.R); hint.textContent = 'DRAG THE RECORD TO SCRATCH'; if (DK[0].playing) DK[0].armDown = true; toast(platter.mode === 'worklet' ? 'DECKS READY' : 'DECKS READY (COMPAT MODE)'); })
+      .then(() => ensureTrack(1)).then(tr => { DK[1].platter.setBuffer(tr.buf.L, tr.buf.R); if (DK[1].playing) DK[1].armDown = true; })
       .catch(err => { console.error(err); hint.textContent = 'RECORD FAILED TO LOAD'; });
   } catch (err) {
     console.error(err); b.disabled = false; b.textContent = 'TAP TO TRY AGAIN';
@@ -1247,7 +1322,7 @@ requestAnimationFrame(frame);
 new ResizeObserver(resizeCanvas).observe(cv);
 
 // handy for debugging / tests
-window.PocketDJ = { S, TRACKS, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
+window.PocketDJ = { S, DK, TRACKS, setActive, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
 })();
 </script>
 </body>
