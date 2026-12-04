@@ -128,7 +128,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .keys{margin:6px 0 0;font-size:9.5px;opacity:.4;text-align:center;letter-spacing:.06em;line-height:1.5}
 
 /* ---------- overlay + toast ---------- */
-.enter{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(100% 70% at 50% 40%,rgba(139,92,255,.35),#06020d 70%);transition:opacity .5s,visibility .5s}
+.enter{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(100% 70% at 50% 40%,rgba(139,92,255,.35),#06020d 70%),#06020d;transition:opacity .5s,visibility .5s}
 .enter.gone{opacity:0;visibility:hidden;pointer-events:none}
 .enterBox{text-align:center;padding:24px;max-width:340px}
 .enterBox h1{margin:0 0 6px;font-size:44px;line-height:1;font-weight:900;letter-spacing:.1em;background:linear-gradient(90deg,var(--cyan),var(--pink));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 16px rgba(255,43,214,.6))}
@@ -140,6 +140,20 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-b));transform:translate(-50%,20px);padding:10px 16px;border-radius:14px;background:rgba(10,4,24,.92);border:1px solid var(--accent);font-size:12px;font-weight:800;letter-spacing:.08em;opacity:0;pointer-events:none;transition:.25s;z-index:60;white-space:nowrap}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+.enter{display:block;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.enterBox{margin:0 auto;min-height:100%;display:flex;flex-direction:column;justify-content:center;padding:18px 16px 24px;max-width:420px}
+.enterBox p{margin:0 0 14px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.splashLogo{display:block;width:100%;max-width:340px;height:auto;margin:0 auto 4px;filter:drop-shadow(0 0 22px rgba(139,92,255,.55));animation:logoIn .7s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes logoIn{from{opacity:0;transform:scale(.85) translateY(10px)}to{opacity:1;transform:none}}
+.pickLbl{font-size:10px;letter-spacing:.24em;font-weight:800;opacity:.7;margin-bottom:8px}
+.djGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.djCard{position:relative;padding:0;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.18);background:#120a24;aspect-ratio:3/5;opacity:.72;transition:transform .12s,opacity .12s,border-color .12s,box-shadow .12s}
+.djCard img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.djCard.sel{opacity:1;border-color:var(--pink);box-shadow:0 0 18px rgba(255,43,214,.75);transform:scale(1.04)}
+.djName{margin:10px 0 14px;font-weight:900;font-size:15px;letter-spacing:.2em;color:var(--pink);text-shadow:0 0 12px var(--pink);min-height:20px}
+.avatar{width:34px;height:34px;padding:0;border-radius:50%;overflow:hidden;border:2px solid var(--accent);background:#120a24;flex:none;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 60%,transparent)}
+.avatar img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 14%}
 @media (orientation:landscape) and (max-height:520px){
   #app{max-width:900px;display:grid;grid-template-columns:minmax(0,46%) 1fr;column-gap:14px;align-items:start}
   .top{grid-column:1/-1}
@@ -155,6 +169,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 <main id="app">
   <header class="top">
+    <button id="djAvatar" class="avatar" aria-label="Change DJ"><img id="djAvatarImg" alt="" src="img/dj1.webp"></button>
     <div class="logo">POCKET DJ</div>
     <div class="hype"><i id="hypeFill"></i><b id="hypeTxt">WARMING UP</b></div>
     <button id="recBtn" class="rec" aria-label="Record your set"><i></i><span id="recTxt">REC</span></button>
@@ -228,8 +243,12 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 <div id="enter" class="enter">
   <div class="enterBox">
-    <h1>POCKET<br>DJ</h1>
+    <h1 class="sr">Scratcher</h1>
+    <img class="splashLogo" src="img/logo.webp" alt="Scratcher" width="900" height="649">
     <p>SCRATCH &middot; MIX &middot; MAKE NOISE</p>
+    <div class="pickLbl">CHOOSE YOUR DJ</div>
+    <div class="djGrid" id="djGrid"></div>
+    <div class="djName" id="djName"></div>
     <button id="enterBtn">TAP TO ENTER THE CLUB</button>
     <small>Turn your volume up. On iPhone, flip the silent switch off.</small>
   </div>
@@ -1069,7 +1088,24 @@ function unlockIOS() {
   for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
   const a = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))); a.loop = true; a.play().catch(() => {});
 }
+const DJS = [['HOLO','dj1'],['DREADS','dj2'],['VARSITY','dj3'],['SHELLY','dj4'],['KONGO','dj5'],['LLAMA','dj6'],['SILVER','dj7'],['GOLDIE','dj8']];
+let djSel = 0; try { djSel = clamp(parseInt(localStorage.getItem('pdj.dj'), 10) || 0, 0, 7); } catch (_) {}
+function pickDJ(i, save) {
+  djSel = i; const [name, img] = DJS[i];
+  document.querySelectorAll('.djCard').forEach((el, k) => { el.classList.toggle('sel', k === i); el.setAttribute('aria-pressed', k === i); });
+  $('#djName').textContent = name; $('#djAvatarImg').src = 'img/' + img + '.webp';
+  if (save) { try { localStorage.setItem('pdj.dj', i); } catch (_) {} buzz(8); }
+}
+DJS.forEach(([name, img], i) => {
+  const b = document.createElement('button'); b.className = 'djCard'; b.setAttribute('aria-label', name);
+  b.innerHTML = '<img src="img/' + img + '.webp" alt="" loading="eager">';
+  b.addEventListener('click', () => pickDJ(i, true)); $('#djGrid').appendChild(b);
+});
+pickDJ(djSel, false);
+$('#djAvatar').addEventListener('click', () => { $('#enterBtn').disabled = false; $('#enterBtn').textContent = 'BACK TO THE DECKS'; $('#enter').classList.remove('gone'); });
+
 $('#enterBtn').addEventListener('click', async () => {
+  if (S.ready) { $('#enter').classList.add('gone'); return; }
   const b = $('#enterBtn'); b.disabled = true; b.textContent = 'WARMING UP THE DECKS…';
   try {
     unlockIOS(); buildGraph(); await ctx.resume();
