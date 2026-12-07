@@ -7,6 +7,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Scratcher">
 <title>Scratcher</title>
 <style>
 :root{
@@ -1516,6 +1520,11 @@ $('#enterBtn').addEventListener('click', async () => {
 resizeCanvas();
 requestAnimationFrame(frame);
 new ResizeObserver(resizeCanvas).observe(cv);
+
+// installable + offline (PWA)
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
 
 // handy for debugging / tests
 window.PocketDJ = { S, DK, TRACKS, setActive, detectBPM, syncDecks, autoFade, deckPlay, addFiles, loadUserTrack, get lib() { return lib; }, get ctx() { return ctx; }, get platter() { return platter; }, renderTrack, setPlaying, setTrack, toggleLoop, startRec, stopRec, alignLoops, horn, rewind };
